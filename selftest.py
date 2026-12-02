@@ -171,6 +171,19 @@ def main():
     print("[selftest] audit:")
     check("5 distinct people (A re-identified, not duplicated)", len(ids) == 5, f"got {len(ids)}: {ids}")
     check("composite written", m["composite"] is not None and os.path.exists(os.path.join(out, "composite.obj")))
+    comp = m["composite"] or {}
+    members = comp.get("members")
+    names = [p["name"] for p in m["people"]]
+    check("composite.members lists its members", isinstance(members, list) and len(members) > 0, str(members))
+    check("composite.members matches composite.people (len)",
+          isinstance(members, list) and len(members) == comp.get("people"),
+          f"members={len(members) if isinstance(members, list) else None} people={comp.get('people')}")
+    check("every composite member is an exported person",
+          isinstance(members, list) and all(n in names for n in members),
+          f"unknown={[n for n in (members or []) if n not in names]} people={names}")
+    mids = [int(n.split("_")[1]) for n in members] if isinstance(members, list) else []
+    check("composite.members sorted by person ID (ascending)",
+          len(mids) > 0 and mids == sorted(mids), str(mids))
     shapes = set()
     for p in m["people"] + ([m["composite"]] if m["composite"] else []):
         obj = os.path.join(out, p["obj"])

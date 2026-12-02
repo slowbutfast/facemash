@@ -436,6 +436,7 @@ class Pipeline:
         cache = getattr(self, "_filled", {})
         hifi_done = getattr(self, "_hifi_done", {})
         people_meta, shared, comp_V, comp_tex, comp_w = [], [], [], None, None
+        comp_names = []
         for s in snap:
             pid, name = s["pid"], f"person_{s['pid']:04d}"
             # angle screenshots
@@ -474,6 +475,7 @@ class Pipeline:
             shared.append((name, verts))
             if s["frames"] >= cfg.composite_min_frames or (geo and geo["views"] >= 3):
                 comp_V.append(s["V"])
+                comp_names.append(name)
                 _, filled, cov = cache[pid]
                 c = 0.1 + cov
                 if comp_tex is None:
@@ -487,8 +489,10 @@ class Pipeline:
             v = ex.transform(np.mean(comp_V, axis=0))
             col = comp_tex / np.maximum(comp_w[:, None], 1e-6)
             ex.write(cfg.out_dir, "composite", v, self.uvp.bake(col, np.ones(self.uvp.M, np.float32)))
+            members = sorted(comp_names, key=lambda n: int(n.split("_")[-1]))
             composite = dict(name="composite", obj="composite.obj", texture="composite.png",
-                             people=len(comp_V), version=int(time.time() * 1000))
+                             people=len(members), members=members,
+                             version=int(time.time() * 1000))
         write_manifest(cfg.out_dir, people_meta, composite,
                        shared=dict(obj="shared_faces.obj", people=len(shared)))
 

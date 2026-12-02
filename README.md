@@ -43,9 +43,17 @@ Double-click **start_mac.command** (or `bash start_mac.command` in the facecast 
 | `person_0001_hifi/` | photogrammetry / Gaussian-splat dataset (see PLAN.md §8) |
 | `shared_faces.obj` | every person superimposed in one file |
 | `composite.obj/.png` | the average of everyone |
-| `manifest.json` | list of people, versions, angles captured, fit error |
+| `manifest.json` | list of people, versions, angles captured, fit error; `composite.members` names the people averaged into this `composite.obj` (ordered by person ID, and `composite.people` is its length) |
 
 Meshes are in metres, face pointing +Y, back resting on y = 0, and all share one topology.
+
+Viewer keys: **1** stack · **2** composite · **3** people · **4** grid · **5** cycle ·
+**←/→** (or **[/]**) step through the composite's members and back to the composite, wrapping at
+both ends · **A** auto-advance · **G** faint composite ghost behind the selected face ·
+**P** plaster/texture · **R** auto-rotate · **+/-** ghost opacity · **F** fullscreen.
+Cycle mode shows one face at a time from `composite.members` plus the composite; people who are not
+in the composite never appear. Add `?cycle=<seconds>` to the viewer URL (e.g. `?cycle=3`) to start
+in cycle mode with auto-advance on, one step every `<seconds>` (default 3).
 
 Options: `bash start_mac.command --source 1` (another camera), `--fresh` (forget saved people).
 All settings are in `config.yaml`. Test without a camera: `python selftest.py` (with the venv active).
