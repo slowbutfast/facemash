@@ -10,10 +10,12 @@
   #hud { position: fixed; left: 14px; top: 14px; pointer-events: none; color: #fff; }
   #hud b { color: #fff; }
   #keys { position: fixed; left: 14px; bottom: 12px; color: #fff; }
-  #restart { position: fixed; right: 14px; top: 10px; background: #000; color: #fff; border: 1px solid #fff;
+  #restart, #export { position: fixed; top: 10px; background: #000; color: #fff; border: 1px solid #fff;
              font: 13px ui-monospace, Menlo, monospace; padding: 8px 16px; cursor: pointer; letter-spacing: .05em; }
-  #restart:hover { background: #fff; color: #000; }
-  #restart:disabled { opacity: .5; cursor: default; }
+  #restart { right: 14px; }
+  #export { right: 159px; }
+  #restart:hover, #export:hover { background: #fff; color: #000; }
+  #restart:disabled, #export:disabled { opacity: .5; cursor: default; }
   #keys span { display: inline-block; margin-right: 14px; }
   #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; color: #f99; }
 </style>
@@ -31,6 +33,7 @@
   <span>[P] plaster/texture</span><span>[R] auto-rotate</span><span>[+/-] ghost opacity</span><span>[F] fullscreen</span>
 </div>
 <div id="err"></div>
+<button id="export" title="Download a watertight STL of this face, ready to slice">EXPORT FOR PRINT</button>
 <button id="restart" title="Forget everyone and start a new scan">RESTART SCAN</button>
 <script type="module">
 import * as THREE from 'three';
@@ -273,6 +276,27 @@ restartBtn.addEventListener('click', async () => {
     alert('Could not reach the scanner (' + e.message + '). Is it running?');
   }
   setTimeout(() => { restartBtn.disabled = false; restartBtn.textContent = 'RESTART SCAN'; }, 1500);
+});
+
+const exportBtn = document.getElementById('export');
+exportBtn.addEventListener('click', async () => {
+  const cyc = window.__facecast && window.__facecast.cycle;
+  const selected = mode === 'cycle' && cyc ? cyc.selected() : null;
+  const name = selected || 'composite';               // what you are looking at, else the composite
+  exportBtn.disabled = true; exportBtn.textContent = 'EXPORTING…';
+  try {
+    const r = await fetch(`/export-print?name=${encodeURIComponent(name)}`);
+    if (!r.ok) throw new Error((await r.text()).trim() || String(r.status));
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `${name}_print.stl`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) {
+    alert('Print export failed: ' + e.message);
+  }
+  exportBtn.disabled = false; exportBtn.textContent = 'EXPORT FOR PRINT';
 });
 
 addEventListener('keydown', e => {

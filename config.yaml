@@ -63,6 +63,8 @@ scale: 1.0e-6                   # model micrometres -> metres (face ~15 cm wide)
 face_up: true                   # face points +Y, back of the cast rests on y = 0
 save_interval: 2.0              # seconds between file updates (first file is written immediately)
 composite_min_frames: 15        # good frames before a person joins the composite
+print_scale: 1.0                # STL export size: 1.0 = life size, 0.5 = half size
+print_base_mm: 3.0              # STL export: base plate thickness under the cast
 resume: true                    # reload people from state/ on start (--fresh to ignore)
 
 preview: true                   # camera window with IDs (needs opencv-python, not -headless)

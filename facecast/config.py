@@ -68,6 +68,8 @@ class Config:
     face_up: bool = True
     save_interval: float = 2.0           # seconds between file writes
     composite_min_frames: int = 15       # people need this many good frames to join the composite
+    print_scale: float = 1.0             # print export size: 1.0 = life size
+    print_base_mm: float = 3.0           # print export: base plate thickness under the cast
     resume: bool = True
 
     # ui

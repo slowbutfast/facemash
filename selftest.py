@@ -239,6 +239,23 @@ def main():
         except ImportError:
             print("  [skip] pycolmap not installed; COLMAP validation skipped")
 
+    # --- print export: every mesh solidifies to a watertight, face-up STL (mm, +Z up, z = 0)
+    sys.path.insert(0, HERE)
+    from facecast.printable import export_print
+    stl_dir = os.path.join(WORK, "print")
+    os.makedirs(stl_dir, exist_ok=True)
+    for p in [m["composite"]] + m["people"]:
+        if not p:
+            continue
+        stl = os.path.join(stl_dir, p["name"] + "_print.stl")
+        st = export_print(os.path.join(out, p["obj"]), stl, 1.0, 3.0)
+        check(f"{p['name']}_print.stl: watertight, Euler 2, volume > 0, min z = 0, 100-200 mm wide",
+              os.path.exists(stl) and st["boundary_edges"] == 0 and st["euler"] == 2
+              and st["volume_cm3"] > 0 and abs(st["min_z"]) < 1e-9
+              and 100.0 <= st["bbox_mm"][0] <= 200.0,
+              f"{st['tris']} tris, bbox {st['bbox_mm'][0]:.1f} x {st['bbox_mm'][1]:.1f} x "
+              f"{st['bbox_mm'][2]:.1f} mm, {st['volume_cm3']:.0f} cm3")
+
     # --- likeness: does the measured geometry predict UNSEEN head angles better?
     lk = likeness_test()
     for who, (base, ours) in lk.items():
