@@ -1,0 +1,68 @@
+# facecast settings. Relative paths are relative to this folder.
+# Any key left out uses the default shown here.
+
+# --- paths -------------------------------------------------------------
+tddfa_root: vendor/3DDFA_V2     # created by setup_3ddfa.py
+out_dir: out                    # person_XXXX.obj/.mtl/.png, composite.*, manifest.json
+state_dir: state                # resumable per-person data + identity gallery (biometric: see PLAN.md)
+cache_dir: cache
+
+# --- input -------------------------------------------------------------
+source: 0                       # camera index, or a video file path for testing
+width: 1920                     # requested camera resolution (higher = sharper textures)
+height: 1080
+loop_video: false
+
+# --- quality gates -----------------------------------------------------
+min_det_score: 0.85
+min_face_px: 110                # faces smaller than this are tracked but not scanned
+max_yaw_shape: 60               # deg; shape weight falls off as cos(yaw)^4
+max_yaw_texture: 70             # deg
+max_pitch: 35
+min_sharpness: 8                # absolute blur floor
+rel_sharpness: 0.6              # drop frames blurrier than 60% of that person's typical
+
+# --- identity ----------------------------------------------------------
+# Only GOOD views (fully in frame, big, near-frontal, sharp, bright, confirmed face) are used
+# to recognise people. Profiles / partial / tiny / blurry views are tracked but never decide identity.
+match_threshold: 0.6            # dlib standard. Lower = stricter. One person split in two -> 0.65
+merge_threshold: 0.5            # auto-merge two "people" this similar who were never on screen together
+enroll_embeds: 3                # good views needed before a new face becomes a person
+reembed_every: 10               # frames between identity re-checks
+min_id_px: 100                  # good view: face at least this many pixels
+max_yaw_id: 35                  # good view: head turned at most this much (deg)
+max_pitch_id: 25
+min_id_landmark_score: 0.9
+min_id_det_score: 0.9
+min_id_brightness: 35           # 0-255; lower it for a dim room
+min_id_sharpness: 15
+min_track_px: 40
+max_faces: 8
+min_frames_export: 8            # good frames before a person's files appear
+
+# --- measured geometry ----------------------------------------------
+min_landmark_score: 0.8         # 468-point landmark confidence needed to use a frame
+geometry_hz: 1.0                # multi-view re-solves per person per second
+
+# --- hi-fi dataset (photogrammetry / Gaussian splatting) --------------
+hifi: true                      # write out/person_XXXX_hifi/ (masked angle photos + COLMAP cameras)
+hifi_min_views: 3
+
+# --- accumulation ------------------------------------------------------
+uv_size: 1024                   # texture size; 2048 if faces fill much of a 4K frame
+texture_hz: 4                   # max texture samples per person per second
+shape_weight_cap: 150           # higher = steadier shape
+texture_weight_cap: 25          # higher = smoother texture, slower to change
+expression: 0.0                 # 0 = neutral cast, 1 = person's recent expression
+symmetry_fill: true             # fill a side never seen from its mirror image
+
+# --- output ------------------------------------------------------------
+crop_mode: mask                 # mask = face mask, ends before the ears | plane = flat-backed cast
+crop_depth: 0.25                # plane mode: 0 keeps everything, 0.5 keeps the front half
+scale: 1.0e-6                   # model micrometres -> metres (face ~15 cm wide)
+face_up: true                   # face points +Y, back of the cast rests on y = 0
+save_interval: 2.0              # seconds between file updates (first file is written immediately)
+composite_min_frames: 15        # good frames before a person joins the composite
+resume: true                    # reload people from state/ on start (--fresh to ignore)
+
+preview: true                   # camera window with IDs (needs opencv-python, not -headless)

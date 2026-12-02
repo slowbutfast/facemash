@@ -1,0 +1,55 @@
+# facecast
+
+Live webcam → for every person in view: a **measured** 3D face cast (468 tracked points,
+solved across all head angles) with a photo texture, continuously updated, one file each,
+plus `shared_faces.obj` (everyone superimposed in one file) and `composite.obj` (the average face).
+All face-up. Free and open source. See **PLAN.md** for how it works and the full audit.
+
+## Mac: install once
+
+1. Unzip facecast (e.g. into Downloads).
+2. Double-click **install_mac.command**.
+   macOS may say it's from an unidentified developer: right-click it → **Open** → Open.
+   - If you don't have Python 3.12, it opens python.org for you. Install that, then run it again.
+   - If it asks to install "command line developer tools", click Install, then run it again.
+
+Terminal alternative (type these one line at a time; `cd` into the folder first):
+```bash
+cd ~/Downloads/facecast
+bash install_mac.command
+```
+
+## Mac: scan
+
+Double-click **start_mac.command** (or `bash start_mac.command` in the facecast folder).
+- The first time, macOS asks whether Terminal may use the camera: **Allow**, then start it again.
+- A camera window shows each person's ID and how many angles were captured.
+- The 3D viewer opens in your browser by itself. If it doesn't, copy the `http://localhost:...`
+  address it prints into **your web browser's address bar** (not into Terminal).
+- Scanning starts the moment a face is seen. For the best mesh, **hold a neutral expression and
+  slowly turn your head left, right, up and down**.
+- **Restart scan:** click **RESTART SCAN** in the camera window (click twice to confirm) or press **R**,
+  or use the button in the 3D viewer. It forgets everyone and deletes the current scan files.
+- A new face shows "identifying..." for a moment: it needs a few clear, front-facing frames before it
+  becomes a person. That's what stops one face from being split into several people.
+- Press **q** in the camera window to stop. Everything is saved.
+
+## Outputs (`out/`)
+
+| File | What |
+|---|---|
+| `person_0001.obj/.mtl/.png` | one person's measured face cast + texture (updates live) |
+| `person_0001_views/*.jpg` | the angle screenshots used to measure that face |
+| `person_0001_hifi/` | photogrammetry / Gaussian-splat dataset (see PLAN.md §8) |
+| `shared_faces.obj` | every person superimposed in one file |
+| `composite.obj/.png` | the average of everyone |
+| `manifest.json` | list of people, versions, angles captured, fit error |
+
+Meshes are in metres, face pointing +Y, back resting on y = 0, and all share one topology.
+
+Options: `bash start_mac.command --source 1` (another camera), `--fresh` (forget saved people).
+All settings are in `config.yaml`. Test without a camera: `python selftest.py` (with the venv active).
+
+## Delete biometric data after a show
+
+Delete the `state/` and `out/` folders.

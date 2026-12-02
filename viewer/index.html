@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>facecast — live superimposed face casts</title>
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; font: 13px/1.4 ui-monospace, Menlo, monospace; overflow: hidden; }
+  #hud { position: fixed; left: 14px; top: 14px; pointer-events: none; color: #fff; }
+  #hud b { color: #fff; }
+  #keys { position: fixed; left: 14px; bottom: 12px; color: #fff; }
+  #restart { position: fixed; right: 14px; top: 10px; background: #000; color: #fff; border: 1px solid #fff;
+             font: 13px ui-monospace, Menlo, monospace; padding: 8px 16px; cursor: pointer; letter-spacing: .05em; }
+  #restart:hover { background: #fff; color: #000; }
+  #restart:disabled { opacity: .5; cursor: default; }
+  #keys span { display: inline-block; margin-right: 14px; }
+  #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; color: #f99; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "./vendor/three/build/three.module.js",
+    "three/addons/": "./vendor/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="hud">facecast · waiting for <b>out/manifest.json</b> …</div>
+<div id="keys">
+  <span>[1] stack</span><span>[2] composite</span><span>[3] people</span><span>[4] grid</span>
+  <span>[P] plaster/texture</span><span>[R] auto-rotate</span><span>[+/-] ghost opacity</span><span>[F] fullscreen</span>
+</div>
+<div id="err"></div>
+<button id="restart" title="Forget everyone and start a new scan">RESTART SCAN</button>
+<script type="module">
+import * as THREE from 'three';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const OUT = new URLSearchParams(location.search).get('out') || '../out/';
+const POLL_MS = 1000;
+
+// ---------------------------------------------------------------- scene
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+const camera = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 0.01, 10);
+camera.position.set(0.0, 0.48, 0.16);           // above the face (lying face-up), chin side -> reads upright
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.05, 0);
+controls.enableDamping = true;
+controls.autoRotateSpeed = 0.6;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x303030, 1.6));
+const key = new THREE.DirectionalLight(0xffffff, 1.6);
+key.position.set(0.3, 1.0, 0.4);
+scene.add(key);
+
+
+// ---------------------------------------------------------------- state
+const loader = new OBJLoader();
+const texLoader = new THREE.TextureLoader();
+const items = new Map();            // name -> {mesh, version, isComposite}
+let lastMode = null, mode = 'stack', plaster = false, ghostOpacity = 0.35, manifest = null;
+
+function makeMaterial(tex, isComposite) {
+  const m = plaster
+    ? new THREE.MeshStandardMaterial({ color: 0xe8e2d8, roughness: 0.85, metalness: 0 })
+    : new THREE.MeshBasicMaterial({ map: tex });      // lighting is already baked into the photo texture
+  m.side = THREE.FrontSide;
+  if (isComposite) {
+    m.polygonOffset = true; m.polygonOffsetFactor = 1; m.polygonOffsetUnits = 1;  // sit just behind ghosts
+  }
+  return m;
+}
+
+async function loadItem(entry, isComposite) {
+  const v = entry.version;
+  const [obj, tex] = await Promise.all([
+    loader.loadAsync(`${OUT}${entry.obj}?v=${v}`),
+    texLoader.loadAsync(`${OUT}${entry.texture}?v=${v}`),
+  ]);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  let geom = null;
+  obj.traverse(o => { if (o.isMesh) geom = o.geometry; });
+  if (!geom) throw new Error('no mesh in ' + entry.obj);
+  const old = items.get(entry.name || entry.obj);
+  if (old) {                                            // swap in place: no flicker
+    old.mesh.geometry.dispose();
+    old.tex?.dispose();
+    old.mesh.material.dispose();
+    old.mesh.geometry = geom;
+    old.mesh.material = makeMaterial(tex, isComposite);
+    old.tex = tex; old.version = v;
+    return;
+  }
+  const mesh = new THREE.Mesh(geom, makeMaterial(tex, isComposite));
+  scene.add(mesh);
+  items.set(entry.name || entry.obj, { mesh, tex, version: v, isComposite });
+}
+
+function fitCamera(radius) {
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  const dist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05;
+  controls.target.set(0, 0.05, 0);
+  camera.position.copy(controls.target).addScaledVector(dir, Math.max(dist, 0.3));
+}
+
+function layout() {
+  const people = [...items.values()].filter(i => !i.isComposite);
+  const comp = [...items.values()].find(i => i.isComposite);
+  const cols = Math.ceil(Math.sqrt(people.length + (comp ? 1 : 0)));
+  let k = 0;
+  for (const it of items.values()) {
+    const m = it.mesh, mat = m.material;
+    m.position.set(0, 0, 0);
+    m.renderOrder = it.isComposite ? 0 : 1;
+    if (mode === 'grid') {
+      const idx = it.isComposite ? 0 : ++k;
+      m.position.set(((idx % cols) - (cols - 1) / 2) * 0.22, 0, (Math.floor(idx / cols) - (cols - 1) / 2) * 0.26);
+      m.visible = true; mat.transparent = false; mat.opacity = 1; mat.depthWrite = true;
+    } else if (it.isComposite) {
+      m.visible = mode !== 'people';
+      mat.transparent = false; mat.opacity = 1; mat.depthWrite = true;
+    } else {
+      m.visible = mode !== 'composite';
+      const solo = mode === 'people';
+      mat.transparent = true;
+      mat.opacity = solo ? Math.max(ghostOpacity, 1 / Math.max(people.length, 1)) : ghostOpacity / Math.sqrt(Math.max(people.length, 1));
+      mat.depthWrite = false;
+    }
+    mat.needsUpdate = true;
+  }
+  if (mode !== lastMode) { fitCamera(mode === 'grid' ? 0.15 * cols : 0.13); lastMode = mode; }
+}
+
+async function poll() {
+  try {
+    const r = await fetch(`${OUT}manifest.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    manifest = await r.json();
+    const jobs = [];
+    for (const p of manifest.people) {
+      const it = items.get(p.name);
+      if (!it || it.version !== p.version) jobs.push(loadItem(p, false));
+    }
+    if (manifest.composite) {
+      const c = items.get('composite');
+      if (!c || c.version !== manifest.composite.version) jobs.push(loadItem(manifest.composite, true));
+    }
+    const live = new Set(manifest.people.map(p => p.name).concat(manifest.composite ? ['composite'] : []));
+    for (const [name, it] of items) if (!live.has(name)) { scene.remove(it.mesh); items.delete(name); }
+    await Promise.allSettled(jobs);
+    if (jobs.length) layout();
+    hud();
+  } catch (e) {
+    document.getElementById('hud').innerHTML = `facecast · waiting for <b>${OUT}manifest.json</b> (${e.message}) — is run.py running?`;
+  }
+  setTimeout(poll, POLL_MS);
+}
+
+function hud() {
+  if (!manifest) return;
+  const n = manifest.people.length;
+  const age = ((Date.now() / 1000) - manifest.updated).toFixed(0);
+  document.getElementById('hud').innerHTML =
+    `facecast · <b>${n}</b> ${n === 1 ? 'person' : 'people'} · composite of <b>${manifest.composite?.people ?? 0}</b>` +
+    ` · mode <b>${mode}</b>${plaster ? ' (plaster)' : ''} · updated ${age}s ago`;
+}
+
+const restartBtn = document.getElementById('restart');
+restartBtn.addEventListener('click', async () => {
+  if (!confirm('Restart the scan? This forgets everyone and deletes the current scan files.')) return;
+  restartBtn.disabled = true; restartBtn.textContent = 'RESTARTING…';
+  try {
+    const r = await fetch('/restart', { method: 'POST' });
+    if (!r.ok) throw new Error(r.status);
+    for (const [, it] of items) scene.remove(it.mesh);
+    items.clear(); manifest = null;
+    document.getElementById('hud').textContent = 'facecast · scan restarted · waiting for faces…';
+  } catch (e) {
+    alert('Could not reach the scanner (' + e.message + '). Is it running?');
+  }
+  setTimeout(() => { restartBtn.disabled = false; restartBtn.textContent = 'RESTART SCAN'; }, 1500);
+});
+
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === '1') mode = 'stack';
+  else if (k === '2') mode = 'composite';
+  else if (k === '3') mode = 'people';
+  else if (k === '4') mode = 'grid';
+  else if (k === 'r') controls.autoRotate = !controls.autoRotate;
+  else if (k === '+' || k === '=') ghostOpacity = Math.min(1, ghostOpacity + 0.05);
+  else if (k === '-') ghostOpacity = Math.max(0.02, ghostOpacity - 0.05);
+  else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else if (k === 'p') {
+    plaster = !plaster;
+    for (const it of items.values()) { it.mesh.material.dispose(); it.mesh.material = makeMaterial(it.tex, it.isComposite); }
+  } else return;
+  layout(); hud();
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+window.__facecast = { items, setMode: m => { mode = m; layout(); hud(); }, ready: () => items.size };
+poll();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+# facecast - tested with Python 3.13, numpy 2.x, torch 2.15 (CPU), opencv 5.0
+numpy
+scipy
+opencv-python        # use opencv-python-headless only if you run with --no-preview
+onnxruntime
+torch                # CPU build is enough; needed for one-time ONNX conversion and FaceBoxes box decoding
+torchvision
+onnx
+cython
+pyyaml
+matplotlib           # imported by 3DDFA_V2 utils
+scikit-image
+dlib-bin             # prebuilt dlib wheels; if unavailable for your platform: pip install cmake dlib
+face_recognition_models
+ai-edge-litert       # runs the bundled 468-point face-mesh model (models/face_landmark.tflite)

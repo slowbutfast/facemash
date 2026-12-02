@@ -1,0 +1,31 @@
+schema: spec-driven
+
+context: |
+  Project: facecast (facemash) — real-time, CPU-based multi-person 3D face scanner.
+  Tech stack:
+    - Python 3.11-3.13, NumPy, SciPy, OpenCV, PyYAML, scikit-image
+    - 3DDFA_V2 (MobileNet, ONNX via onnxruntime; cloned/patched into vendor/3DDFA_V2 by setup_3ddfa.py)
+    - MediaPipe 468-point face mesh (models/face_landmark.tflite via ai-edge-litert)
+    - Identity re-ID: dlib ResNet (dlib-bin + face_recognition_models)
+    - Live 3D viewer: bundled offline Three.js served by Python http.server (viewer/serve.py)
+  Architecture:
+    - Entrypoints: run.py (CLI), start_mac.command (viewer + scanner), install_mac.command (venv + setup_3ddfa.py), selftest.py (end-to-end audit)
+    - Core package (facecast/): config.py, pipeline.py, engine.py, identity.py, geometry.py, texture.py, person.py, export.py, hifi.py
+    - Multi-threaded live loop: newest-frame camera grabber, main detection/fit/texture loop, 1 Hz background multi-view geometry solver, background atomic file writer
+  Core invariants:
+    - All exported meshes share one fixed BFM topology (bfm_noneck_v3) and one transform (metres, face pointing +Y, back resting on y = 0)
+    - All file writes to out/ are atomic (temp file + os.replace) in PNG -> MTL -> OBJ order
+    - Relative paths in config.yaml resolve relative to the repository root, not the shell cwd
+    - Biometric state (state/) and scan outputs (out/) are gitignored
+
+rules:
+  proposal:
+    - Keep proposals concise and focused on measurable outcomes
+    - Explicitly list affected facecast/ modules and config.yaml keys
+  specs:
+    - Use SHALL/MUST normative language with concrete WHEN/THEN scenarios
+    - Preserve shared-topology, atomic-write, and CPU-only runtime invariants unless explicitly changing them
+  design:
+    - Document thread ownership and synchronization when touching pipeline.py, geometry.py, or export.py
+  tasks:
+    - Include verification against python selftest.py or targeted tools/ scripts
