@@ -1,0 +1,39 @@
+## 1. Core solidifier (`facecast/printable.py`)
+
+- [ ] 1.1 `load_obj(path) -> (V, F)`: bulk-parse `v` and `f` lines (position indices only)
+- [ ] 1.2 `boundary_loops(F) -> list[np.ndarray]`: edges with use-count 1, chained into ordered loops oriented consistently with the face winding
+- [ ] 1.3 `to_print_frame(V, scale)`: metres +Y-up → mm +Z-up via `(x, y, z) → (x, −z, y)`, then `× 1000 × scale`
+- [ ] 1.4 Pick outer loop by largest projected XY area; cap every other loop with a centroid fan wound opposite to the loop's edge direction
+- [ ] 1.5 Extrude the outer loop: add base-ring vertices at `z_base = min(rim z) − base_mm`, two triangles per rim edge with correct winding
+- [ ] 1.6 2D ear-clipping triangulation of the base ring (fail on non-simple polygon); wind base triangles facing `−Z`
+- [ ] 1.7 Translate so `min z = 0`
+- [ ] 1.8 `validate(V, F)`: no boundary edges, no non-manifold edges, every edge used once in each direction, no zero-area triangles, Euler characteristic 2, signed volume > 0; raise `PrintExportError(check_name)` on failure
+- [ ] 1.9 `write_stl_binary(path, V, F)`: numpy structured array, per-face normals, atomic temp + `os.replace`
+- [ ] 1.10 `export_print(obj_path, out_path, scale, base_mm) -> stats` (tris, bbox mm, volume cm³) composing the above
+
+## 2. Config
+
+- [ ] 2.1 Add `print_scale: float = 1.0` and `print_base_mm: float = 3.0` to `facecast/config.py`
+- [ ] 2.2 Document both in `config.yaml` under `# --- output ---`
+
+## 3. CLI
+
+- [ ] 3.1 `tools/export_print.py` with `--config`, `--name` (default `composite`), `--scale`, `--base-mm`, `-o`; resolves `out_dir` via `load_config`
+- [ ] 3.2 Clear error + non-zero exit when the OBJ is missing or validation fails; print stats on success
+
+## 4. Viewer server + button
+
+- [ ] 4.1 `serve.py`: `GET /export-print?name=`; whitelist `name` against `manifest.json` (`composite` + `people[].name`), 404 otherwise
+- [ ] 4.2 Lazily import `facecast.printable` / `facecast.config`; build STL in memory (or temp file) and respond `200` with `Content-Type: model/stl` and `Content-Disposition: attachment; filename="<name>_print.stl"`; `422` with message on `PrintExportError`
+- [ ] 4.3 `index.html`: **EXPORT FOR PRINT** button next to RESTART SCAN; requests `composite`, or the cycle-mode selection if that change has landed; show server error text on failure
+
+## 5. Verification
+
+- [ ] 5.1 Run `python tools/export_print.py` on the current `out/composite.obj` and each `person_XXXX.obj`; confirm validation passes and bbox ≈ 150 mm wide with `min z = 0`
+- [ ] 5.2 Unit-style check in a `tools/` script: a synthetic open hemisphere with a hole solidifies to Euler 2 and volume within 1% of the analytic value
+- [ ] 5.3 Handedness check: mark a vertex at `−X` in the OBJ and confirm it lands at `−X` in the STL (no mirroring)
+- [ ] 5.4 Extend `selftest.py`: export composite + every person to STL from the selftest output and assert the watertightness invariants
+- [ ] 5.5 Run `python selftest.py` and confirm it passes
+- [ ] 5.6 Load the STL in a slicer (PrusaSlicer or Bambu Studio): no repair warnings, sits face-up on the plate
+- [ ] 5.7 Viewer: click the button, confirm download; request `/export-print?name=../state/x` and confirm 404
+- [ ] 5.8 README: document the button, CLI, `print_scale` / `print_base_mm`, and the "supports on build plate only" tip
