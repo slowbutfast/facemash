@@ -46,3 +46,12 @@
 - [x] P01.3 Re-run `tools/test_printable.py` (all checks PASS) and the full regression suite (`selftest.py` ALL PASS, `openspec validate --strict`)
 - [x] P01.4 Minor fixes: README `composite_print.stl` row, viewer export handler uses module state, design.md L32/L54 wording
 - [x] P01.5 Update verification.md and mark PATCH-01 resolved in patch.md
+
+## Patch 02: Untangle local rim folds in the base ring
+
+- [x] P02.1 Add the real-fold regression case (and the non-local spike case) to `tools/test_printable.py`; confirm the fold case FAILS against current code
+- [x] P02.2 Replace `_rim_self_intersects()` with `_rim_crossings()` + `_untangle_base_ring()` in `facecast/printable.py`; build the base ring from the untangled XY in `solidify()`
+- [x] P02.3 Re-run `tools/test_printable.py` (19/19) and the full regression suite (`selftest.py` ALL PASS, selftest STLs byte-identical, `openspec validate --strict`)
+- [x] P02.4 Spec + design: bounded base-ring displacement clause and "local rim fold is untangled" scenario (delta + main spec), design.md wording
+- [x] P02.5 Update verification.md and mark PATCH-02 resolved in patch.md
+- [ ] P02.6 (manual, on the Mac) Re-export `composite`, `person_0001`, `person_0003` from the real scan; all succeed

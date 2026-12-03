@@ -23,7 +23,8 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
 from facecast.printable import (  # noqa: E402
-    STL_DTYPE, PrintExportError, boundary_loops, export_print, load_obj, solidify, validate,
+    STL_DTYPE, PrintExportError, boundary_loops, export_print, load_obj, solidify, to_print_frame,
+    validate,
 )
 
 R_MM = 50.0                      # dome radius
@@ -182,6 +183,54 @@ def main():
         crossed_ok = "self-intersect" in str(e) and open(crossed_out, "rb").read() == b"sentinel"
         msg = str(e)
     check("self-intersecting rim raises PrintExportError and writes nothing", crossed_ok, msg)
+
+    # PATCH-02: a real-scan local rim fold (person_0001 rim verts 205-208, mm, print frame) must
+    # export: only base-ring verts 206/207 move (<= 1 mm), face + rim XY unchanged, base all faces -Z
+    NR = 579
+    tt = np.linspace(0, 2 * math.pi, NR, endpoint=False)
+    ellipse = np.c_[75 * np.cos(tt), 90 * np.sin(tt), np.full(NR, 7.0)]
+    fold = np.array([[64.010, -23.777, 7.031], [64.131, -23.302, 6.895],
+                     [64.107, -23.416, 7.324], [64.187, -22.975, 7.150]])
+    rim = ellipse.copy()
+    A, B = rim[205, :2], rim[208, :2]
+    a, b = fold[0, :2], fold[3, :2]
+    ang = math.atan2(B[1] - A[1], B[0] - A[0]) - math.atan2(b[1] - a[1], b[0] - a[0])
+    rot = np.array([[math.cos(ang), -math.sin(ang)], [math.sin(ang), math.cos(ang)]])
+    rim[205:209, :2] = (A + B) / 2 + (fold[:, :2] - (a + b) / 2) @ rot.T
+    rim[205:209, 2] = fold[:, 2]
+    fan_F = np.array([[i, (i + 1) % NR, NR] for i in range(NR)])
+    folded = os.path.join(work, "folded.obj")
+    write_obj(folded, np.vstack([rim, [[0.0, 0.0, 60.0]]]), fan_F)
+    try:
+        Vf, Ff = load_obj(folded)
+        fV, fF, finfo = solidify(Vf, Ff, scale=1.0, base_mm=BASE_MM)
+        fst = validate(fV, fF)
+        ring_xy = fV[NR + 1:2 * NR + 1, :2]
+        moved = np.flatnonzero(np.abs(ring_xy - fV[:NR, :2]).max(axis=1) > 0).tolist()
+        base = fV[fF[-(NR - 2):]]
+        base_nz = np.cross(base[:, 1] - base[:, 0], base[:, 2] - base[:, 0])[:, 2]
+        fold_ok = (fst["euler"] == 2 and 0 < finfo["ring_shift_mm"] <= 1.0 and moved == [206, 207]
+                   and np.array_equal(fV[:NR + 1, :2], to_print_frame(Vf)[:, :2])
+                   and bool((base_nz < 0).all()))
+        msg = f"shift {finfo['ring_shift_mm']:.3f} mm, moved {moved}, base -Z {int((base_nz < 0).sum())}/{NR - 2}"
+    except PrintExportError as e:
+        fold_ok, msg = False, str(e)
+    check("local rim fold is untangled in the base ring and exports", fold_ok, msg)
+
+    spike = ellipse.copy()
+    spike[100, :2] = [0.0, -95.0]                       # one rim vertex pulled across the outline
+    spiked = os.path.join(work, "spike.obj")
+    write_obj(spiked, np.vstack([spike, [[0.0, 0.0, 60.0]]]), fan_F)
+    spike_out = os.path.join(work, "spike.stl")
+    with open(spike_out, "wb") as f:
+        f.write(b"sentinel")
+    try:
+        export_print(spiked, spike_out, 1.0, BASE_MM)
+        spike_ok, msg = False, "no error"
+    except PrintExportError as e:
+        spike_ok = "not a local fold" in str(e) and open(spike_out, "rb").read() == b"sentinel"
+        msg = str(e)
+    check("non-local rim crossing raises PrintExportError and writes nothing", spike_ok, msg)
 
     print(f"[test_printable] {sum(checks)}/{len(checks)} checks passed")
     if all(checks):

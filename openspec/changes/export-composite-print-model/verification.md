@@ -372,3 +372,142 @@ Change 'export-composite-print-model' is valid          # exit 0
   BFM rim is the widest outline, so measured face vertices stay inside the footprint.
 - The absolute `_earclip()` epsilon remains deferred (see `patch.md`); changing it could alter
   already-verified byte-identical STL output.
+
+## PATCH-02 — Untangle local rim folds in the base ring
+
+**Status: RESOLVED (pending commit).** Base: `2ddcef7`. Scope: P02.1–P02.5 (P02.6, the manual Mac
+re-export, and the commit are the orchestrator's/user's).
+
+### Defect (regression from PATCH-01, Critical)
+
+PATCH-01 rejected **every** proper crossing in the rim's top-down projection. Real scans have a
+sub-millimetre *local* fold: at rim vertices 206 → 207 the rim runs almost vertically (Δz 0.43 mm
+over 0.116 mm XY) and leans outward, so the projection swaps two neighbouring vertices and edges
+205/207 cross. The 3D rim edges are 0.36 mm apart, so the surface is fine; only its shadow on the
+base plane folds. On the real capture, `composite.obj`, `person_0001.obj` and `person_0003.obj`
+were all rejected at that one spot; `person_0002.obj` (no fold) exported fine.
+
+### Reproduction (before the fix)
+
+Two new checks in `tools/test_printable.py`: a 579-gon ellipse with the real rim vertices 205–208
+transplanted (fold), and a spike (rim vertex 100 pulled across the outline).
+
+```
+$ .venv/bin/python tools/test_printable.py          # exit 1
+  [PASS] self-intersecting rim raises PrintExportError and writes nothing base polygon self-intersects (rim edges 0 and 2 cross)
+  [FAIL] local rim fold is untangled in the base ring and exports base polygon self-intersects (rim edges 205 and 207 cross)
+  [FAIL] non-local rim crossing raises PrintExportError and writes nothing base polygon self-intersects (rim edges 99 and 435 cross)
+[test_printable] 17/19 checks passed
+[test_printable] FAIL
+```
+
+Note the fold failure is byte-for-byte the message the user saw in the viewer on the real scan.
+
+### Fix
+
+- `facecast/printable.py`: `_rim_self_intersects()` (first hit only) replaced by
+  - `FOLD_SPAN = 3`, `FOLD_MAX_MM = 1.0`, `FOLD_MAX_ITER = 50`;
+  - `_rim_crossings(xy)` — **all** proper crossings `(i, j)`, `i < j`, over non-adjacent rim edges;
+  - `_untangle_base_ring(xy)` — repeatedly relax the vertices between a local fold to their
+    neighbours' midpoint (Jacobi, wrap-aware), returning `(Q, max_shift_mm)`. Non-local crossing
+    (`> FOLD_SPAN` apart), non-untangling (`> FOLD_MAX_ITER` passes), or a shift above
+    `FOLD_MAX_MM` raises `PrintExportError("base polygon self-intersects (...)")`. A fold-free rim
+    returns an exact copy and `0.0`.
+- `solidify()`: builds `base_xy, ring_shift = _untangle_base_ring(rim[:, :2])`; only the base ring's
+  XY is replaced (`ring[:, :2] = base_xy`); `ring_shift_mm` is returned in `info`. Rim, face-surface
+  vertices, wall/base face indexing, `_earclip()` (and its epsilon), `validate()`, `to_print_frame()`,
+  `load_obj()` and `write_stl_binary()` are untouched. The comment now says the wall is vertical
+  except at untangled local folds.
+
+### Post-fix
+
+```
+$ .venv/bin/python tools/test_printable.py          # exit 0
+  [PASS] self-intersecting rim raises PrintExportError and writes nothing base polygon self-intersects (rim edges 0 and 2 cross; untangling would move the base 13.04 mm > 1.0 mm)
+  [PASS] local rim fold is untangled in the base ring and exports shift 0.303 mm, moved [206, 207], base -Z 577/577
+  [PASS] non-local rim crossing raises PrintExportError and writes nothing base polygon self-intersects (rim edges 99 and 435 cross; not a local fold)
+[test_printable] 19/19 checks passed
+[test_printable] ALL PASS
+```
+
+The fold check additionally asserts, on the exported solid: Euler 2; `0 < ring_shift_mm <= 1`;
+**only** base-ring vertices 206 and 207 moved; the face + rim XY is `np.array_equal` to
+`to_print_frame(Vf)[:, :2]` (bit-for-bit); and all 577 base triangles face `-Z`. PATCH-01's
+crossed-rim test still passes unchanged because every message starts with
+`base polygon self-intersects (`.
+
+### Full regression — selftest and byte-identity
+
+Scratch (no `/tmp`): `/home/node/.local/share/opencode/facecast-batch/` —
+`p02_repro.log`, `p02_postfix.log`, `p02_selftest_before.log`, `p02_selftest_after.log`,
+`p02_before.sha`.
+
+```
+$ .venv/bin/python selftest.py                      # before the fix, exit 0
+  [PASS] all meshes share one topology (overlay/averaging safe) {(38365, 38365, 76073)}
+[selftest] ALL PASS
+
+$ sha256sum selftest_run/print/*.stl > …/p02_before.sha     # baseline, recorded before the fix
+
+$ .venv/bin/python selftest.py                      # after the fix, exit 0
+  [PASS] all meshes share one topology (overlay/averaging safe) {(38365, 38365, 76073)}
+  [PASS] composite_print.stl … person_0005_print.stl  (all six PASS)
+[selftest] ALL PASS
+
+$ sha256sum -c …/p02_before.sha                     # exit 0
+selftest_run/print/composite_print.stl: OK
+selftest_run/print/person_0001_print.stl: OK
+selftest_run/print/person_0002_print.stl: OK
+selftest_run/print/person_0003_print.stl: OK
+selftest_run/print/person_0004_print.stl: OK
+selftest_run/print/person_0005_print.stl: OK
+```
+
+The synthetic selftest fits have no folds, so `_untangle_base_ring()` returns an exact copy and
+every STL is byte-identical (the six hashes above are unchanged):
+
+```
+d23285c307823c99133082ec126201fcd2211ee6696a9d0f7f051d2ee6749a04  composite_print.stl
+8287ff8e64e53a6116957fa2d21ef19df82ad8ac17e7b699e020892bfff56eae  person_0001_print.stl
+2a18deeb85c6cfa5e3404070b510b545c73d858fa0a014f679eef39b80b5cc35  person_0002_print.stl
+84958c3859f1621979e61b1aa27e67af27911fc7e23acb6e4d882b6c5f880f0b  person_0003_print.stl
+84274e9a997da6e4e3df40794cc106c0f32e305054909ce6c967e333aaf1d185  person_0004_print.stl
+7af9fcdccfb782743ca62a85c45ef3e865ca47e6a598f53fa89e27a4bcba7aa2  person_0005_print.stl
+```
+
+Shared topology is still 38,365 vertices / 76,073 faces.
+
+### Spec and design (P02.4)
+
+- `openspec/changes/export-composite-print-model/specs/print-export/spec.md` **and**
+  `openspec/specs/print-export/spec.md` — identical edits (verified by diffing the requirement
+  section):
+  - the extrusion clause now allows displacement of affected base-plane vertices within the plane
+    by at most 1 mm for a local fold (crossing loop edges at most 3 edges apart), and states the
+    outer loop itself SHALL NOT be moved;
+  - the *Validation failure* example now reads "self-intersects other than as a local fold, or
+    untangling a local fold would displace the base by more than 1 mm";
+  - new *Scenario: Local rim fold is untangled*.
+- `design.md`: the skirt-and-plate decision and the rim-projection risk now describe untangling
+  local folds in the base ring; a new Risks bullet records that wall panels next to a fold still
+  overlap by ~0.1 mm in the top fraction of a millimetre (below nozzle width; slicers merge layer
+  outlines; `validate()` is combinatorial and does not check it).
+
+```
+$ openspec validate export-composite-print-model --strict
+Change 'export-composite-print-model' is valid          # exit 0
+```
+
+### Residual risk
+
+- **Touching / collinear rim edges** are still not rejected by the crossing test (strict `< 0`);
+  they fall to `_earclip()`'s existing degenerate / "not simple" errors, as before.
+- **Non-local crossings** are rejected (`not a local fold`), and local folds needing **more than
+  1 mm** are rejected — both leave the output untouched (`export_print()` validates before writing).
+- **Wall overlap at a fold**: the base ring is simple but the rim's own projection still crosses, so
+  the two wall panels next to the fold overlap by ~0.1 mm within the top fraction of a millimetre of
+  the wall. Far below nozzle width; slicers merge each layer's outlines. Documented in `design.md`.
+- **Cost**: ~90 ms on a folded 579-gon (two crossing passes); a fold-free rim costs one pass
+  (~50 ms), unchanged from PATCH-01.
+- **Not verified here**: the manual re-export of `composite`, `person_0001`, `person_0003` from the
+  real Mac capture (P02.6) — it needs the real `out/` and a slicer/browser session.

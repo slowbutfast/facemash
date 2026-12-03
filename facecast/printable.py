@@ -176,12 +176,17 @@ def _earclip(poly):
     return out
 
 
-def _rim_self_intersects(xy):
-    """First pair of non-adjacent rim edges that properly cross in XY, else None."""
+FOLD_SPAN = 3        # crossing rim edges at most this many edges apart count as a local fold
+FOLD_MAX_MM = 1.0    # most a base-ring vertex may move in XY to untangle a local fold
+FOLD_MAX_ITER = 50
+
+
+def _rim_crossings(xy):
+    """All pairs (i, j), i < j, of non-adjacent rim edges that properly cross in XY."""
     P = np.asarray(xy, dtype=np.float64)[:, :2]
     n = len(P)
     if n < 4:
-        return None
+        return []
     A, B = P, np.roll(P, -1, axis=0)                     # edge k: A[k] -> B[k]
     i, j = np.triu_indices(n, k=2)                       # skip identical and adjacent pairs
     keep = ~((i == 0) & (j == n - 1))                    # edge 0 and edge n-1 share a vertex
@@ -193,7 +198,50 @@ def _rim_self_intersects(xy):
     o1 = orient(A[i], B[i], A[j]); o2 = orient(A[i], B[i], B[j])
     o3 = orient(A[j], B[j], A[i]); o4 = orient(A[j], B[j], B[i])
     hit = np.flatnonzero((o1 * o2 < 0) & (o3 * o4 < 0))
-    return None if not len(hit) else (int(i[hit[0]]), int(j[hit[0]]))
+    return [(int(i[h]), int(j[h])) for h in hit]
+
+
+def _untangle_base_ring(xy):
+    """Base-ring XY with local rim folds relaxed away; raise unless every crossing is a small local fold.
+
+    Projecting a near-vertical, slightly outward-leaning rim segment straight down can swap two
+    neighbouring vertices (a sub-millimetre fold). Only the base ring is moved; the rim and the
+    face surface are untouched. Returns (Q, max_shift_mm); a fold-free rim comes back as an
+    exact copy with shift 0.0, so its STL is byte-identical to a plain vertical skirt.
+    """
+    P = np.asarray(xy, dtype=np.float64)[:, :2]
+    Q = P.copy()
+    n = len(Q)
+    first = None
+    for _ in range(FOLD_MAX_ITER):
+        hits = _rim_crossings(Q)
+        if not hits:
+            break
+        first = first or hits[0]
+        move = set()
+        for a, b in hits:
+            fwd = b - a
+            if fwd <= FOLD_SPAN:                                   # edges a+1..b-1 lie between
+                move.update(range(a + 1, b + 1))
+            elif n - fwd <= FOLD_SPAN:                             # fold wraps past vertex 0
+                move.update((b + 1 + t) % n for t in range(n - fwd))
+            else:
+                raise PrintExportError(f"base polygon self-intersects (rim edges {a} and {b} cross; "
+                                       "not a local fold)")
+        ks = np.fromiter(sorted(move), dtype=np.int64)
+        Q[ks] = 0.5 * (Q[(ks - 1) % n] + Q[(ks + 1) % n])         # Jacobi: every update reads the same Q
+    else:
+        a, b = first
+        raise PrintExportError(f"base polygon self-intersects (rim edges {a} and {b} cross; "
+                               "fold did not untangle)")
+    if first is None:
+        return Q, 0.0
+    shift = float(np.linalg.norm(Q - P, axis=1).max())
+    if shift > FOLD_MAX_MM:
+        a, b = first
+        raise PrintExportError(f"base polygon self-intersects (rim edges {a} and {b} cross; untangling "
+                               f"would move the base {shift:.2f} mm > {FOLD_MAX_MM} mm)")
+    return Q, shift
 
 
 # --------------------------------------------------------------------------- solid
@@ -230,15 +278,14 @@ def solidify(V, F, scale: float = 1.0, base_mm: float = 3.0):
         m = len(loop)
         faces.append(np.stack([np.roll(loop, -1), loop, np.full(m, cid, np.int64)], axis=1))
 
-    # outer rim: vertical wall down to the base plane, then the base cap
+    # outer rim: wall down to the base plane (vertical except at untangled local folds), then the base cap
     rim = P[outer]
-    hit = _rim_self_intersects(rim[:, :2])
-    if hit is not None:
-        raise PrintExportError(f"base polygon self-intersects (rim edges {hit[0]} and {hit[1]} cross)")
+    base_xy, ring_shift = _untangle_base_ring(rim[:, :2])
     z_rim_min = float(rim[:, 2].min())
     z_base = z_rim_min - float(base_mm)
     ring_start = nxt_id
     ring = rim.copy()
+    ring[:, :2] = base_xy
     ring[:, 2] = z_base
     verts.append(ring)
     nxt_id += len(ring)
@@ -260,7 +307,8 @@ def solidify(V, F, scale: float = 1.0, base_mm: float = 3.0):
     Fs = np.concatenate(faces, axis=0)
     Vs[:, 2] -= Vs[:, 2].min()                             # rest the plate on z = 0
     info = dict(loops=[int(len(loop)) for loop in loops], outer_loop=int(outer_i),
-                base_loops=int(len(loops) - 1), plate_mm=float(z_rim_min - z_base))
+                base_loops=int(len(loops) - 1), plate_mm=float(z_rim_min - z_base),
+                ring_shift_mm=ring_shift)
     return Vs, Fs, info
 
 
