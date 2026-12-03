@@ -375,7 +375,7 @@ Change 'export-composite-print-model' is valid          # exit 0
 
 ## PATCH-02 — Untangle local rim folds in the base ring
 
-**Status: RESOLVED (pending commit).** Base: `2ddcef7`. Scope: P02.1–P02.5 (P02.6, the manual Mac
+**Status: RESOLVED (a7d5967).** Base: `2ddcef7`. Scope: P02.1–P02.5 (P02.6, the manual Mac
 re-export, and the commit are the orchestrator's/user's).
 
 ### Defect (regression from PATCH-01, Critical)
