@@ -171,6 +171,19 @@ def main():
     print("[selftest] audit:")
     check("5 distinct people (A re-identified, not duplicated)", len(ids) == 5, f"got {len(ids)}: {ids}")
     check("composite written", m["composite"] is not None and os.path.exists(os.path.join(out, "composite.obj")))
+    comp = m["composite"] or {}
+    members = comp.get("members")
+    names = [p["name"] for p in m["people"]]
+    check("composite.members lists its members", isinstance(members, list) and len(members) > 0, str(members))
+    check("composite.members matches composite.people (len)",
+          isinstance(members, list) and len(members) == comp.get("people"),
+          f"members={len(members) if isinstance(members, list) else None} people={comp.get('people')}")
+    check("every composite member is an exported person",
+          isinstance(members, list) and all(n in names for n in members),
+          f"unknown={[n for n in (members or []) if n not in names]} people={names}")
+    mids = [int(n.split("_")[1]) for n in members] if isinstance(members, list) else []
+    check("composite.members sorted by person ID (ascending)",
+          len(mids) > 0 and mids == sorted(mids), str(mids))
     shapes = set()
     for p in m["people"] + ([m["composite"]] if m["composite"] else []):
         obj = os.path.join(out, p["obj"])
@@ -225,6 +238,23 @@ def main():
                   len(rec.images) >= 3 and min(inside) > 0.8, f"{len(rec.images)} cams, min overlap {min(inside):.2f}")
         except ImportError:
             print("  [skip] pycolmap not installed; COLMAP validation skipped")
+
+    # --- print export: every mesh solidifies to a watertight, face-up STL (mm, +Z up, z = 0)
+    sys.path.insert(0, HERE)
+    from facecast.printable import export_print
+    stl_dir = os.path.join(WORK, "print")
+    os.makedirs(stl_dir, exist_ok=True)
+    for p in [m["composite"]] + m["people"]:
+        if not p:
+            continue
+        stl = os.path.join(stl_dir, p["name"] + "_print.stl")
+        st = export_print(os.path.join(out, p["obj"]), stl, 1.0, 3.0)
+        check(f"{p['name']}_print.stl: watertight, Euler 2, volume > 0, min z = 0, 100-200 mm wide",
+              os.path.exists(stl) and st["boundary_edges"] == 0 and st["euler"] == 2
+              and st["volume_cm3"] > 0 and abs(st["min_z"]) < 1e-9
+              and 100.0 <= st["bbox_mm"][0] <= 200.0,
+              f"{st['tris']} tris, bbox {st['bbox_mm'][0]:.1f} x {st['bbox_mm'][1]:.1f} x "
+              f"{st['bbox_mm'][2]:.1f} mm, {st['volume_cm3']:.0f} cm3")
 
     # --- likeness: does the measured geometry predict UNSEEN head angles better?
     lk = likeness_test()

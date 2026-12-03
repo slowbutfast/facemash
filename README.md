@@ -43,12 +43,44 @@ Double-click **start_mac.command** (or `bash start_mac.command` in the facecast 
 | `person_0001_hifi/` | photogrammetry / Gaussian-splat dataset (see PLAN.md §8) |
 | `shared_faces.obj` | every person superimposed in one file |
 | `composite.obj/.png` | the average of everyone |
-| `manifest.json` | list of people, versions, angles captured, fit error |
+| `composite_print.stl` | watertight print solid of the composite (written by tools/export_print.py; the viewer's EXPORT FOR PRINT downloads it without touching out/; see **Print**) |
+| `manifest.json` | list of people, versions, angles captured, fit error; `composite.members` names the people averaged into this `composite.obj` (ordered by person ID, and `composite.people` is its length) |
 
 Meshes are in metres, face pointing +Y, back resting on y = 0, and all share one topology.
 
+Viewer keys: **1** stack · **2** composite · **3** people · **4** grid · **5** cycle ·
+**←/→** (or **[/]**) step through the composite's members and back to the composite, wrapping at
+both ends · **A** auto-advance · **G** faint composite ghost behind the selected face ·
+**P** plaster/texture · **R** auto-rotate · **+/-** ghost opacity · **F** fullscreen.
+Cycle mode shows one face at a time from `composite.members` plus the composite; people who are not
+in the composite never appear. Add `?cycle=<seconds>` to the viewer URL (e.g. `?cycle=3`) to start
+in cycle mode with auto-advance on, one step every `<seconds>` (default 3).
+
 Options: `bash start_mac.command --source 1` (another camera), `--fresh` (forget saved people).
 All settings are in `config.yaml`. Test without a camera: `python selftest.py` (with the venv active).
+
+## Print
+
+**EXPORT FOR PRINT** in the 3D viewer downloads a watertight STL of the composite — or of the
+face selected in cycle mode — built from the mesh on disk at that moment. The same from a shell
+(with the venv active):
+
+```bash
+python tools/export_print.py                            # out/composite_print.stl
+python tools/export_print.py --name person_0001         # one person
+python tools/export_print.py --scale 0.5 --base-mm 3 -o /tmp/small.stl
+```
+
+The exporter caps the lip seam, skirts the mask rim down to a `print_base_mm` base plate
+(default 3 mm) and closes the bottom, so the STL is a closed, outward-wound solid in slicer
+convention: millimetres, `+Z` up, face up, base on `z = 0`. `print_scale` in `config.yaml`
+is the size (`1.0` = life size, about 150 mm wide) and stays independent of the plate
+thickness. The result is validated; if the mesh cannot be made watertight, the tool and the
+button fail with a message and write nothing.
+
+Tip: print it **face up** and turn on the slicer's **"supports on build plate only"** option —
+the underside of the nose and chin are the only overhangs worth supporting. Use infill to keep
+the cast light.
 
 ## Delete biometric data after a show
 

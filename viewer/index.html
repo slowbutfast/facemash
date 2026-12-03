@@ -10,10 +10,12 @@
   #hud { position: fixed; left: 14px; top: 14px; pointer-events: none; color: #fff; }
   #hud b { color: #fff; }
   #keys { position: fixed; left: 14px; bottom: 12px; color: #fff; }
-  #restart { position: fixed; right: 14px; top: 10px; background: #000; color: #fff; border: 1px solid #fff;
+  #restart, #export { position: fixed; top: 10px; background: #000; color: #fff; border: 1px solid #fff;
              font: 13px ui-monospace, Menlo, monospace; padding: 8px 16px; cursor: pointer; letter-spacing: .05em; }
-  #restart:hover { background: #fff; color: #000; }
-  #restart:disabled { opacity: .5; cursor: default; }
+  #restart { right: 14px; }
+  #export { right: 159px; }
+  #restart:hover, #export:hover { background: #fff; color: #000; }
+  #restart:disabled, #export:disabled { opacity: .5; cursor: default; }
   #keys span { display: inline-block; margin-right: 14px; }
   #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; color: #f99; }
 </style>
@@ -26,17 +28,20 @@
 <body>
 <div id="hud">facecast · waiting for <b>out/manifest.json</b> …</div>
 <div id="keys">
-  <span>[1] stack</span><span>[2] composite</span><span>[3] people</span><span>[4] grid</span>
+  <span>[1] stack</span><span>[2] composite</span><span>[3] people</span><span>[4] grid</span><span>[5] cycle</span>
+  <span>[←/→] step</span><span>[A] auto</span><span>[G] ghost</span>
   <span>[P] plaster/texture</span><span>[R] auto-rotate</span><span>[+/-] ghost opacity</span><span>[F] fullscreen</span>
 </div>
 <div id="err"></div>
+<button id="export" title="Download a watertight STL of this face, ready to slice">EXPORT FOR PRINT</button>
 <button id="restart" title="Forget everyone and start a new scan">RESTART SCAN</button>
 <script type="module">
 import * as THREE from 'three';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-const OUT = new URLSearchParams(location.search).get('out') || '../out/';
+const params = new URLSearchParams(location.search);
+const OUT = params.get('out') || '../out/';
 const POLL_MS = 1000;
 
 // ---------------------------------------------------------------- scene
@@ -66,6 +71,60 @@ const loader = new OBJLoader();
 const texLoader = new THREE.TextureLoader();
 const items = new Map();            // name -> {mesh, version, isComposite}
 let lastMode = null, mode = 'stack', plaster = false, ghostOpacity = 0.35, manifest = null;
+
+// cycle mode: one mesh at a time from [...composite.members, 'composite']
+const CYCLE_DEFAULT_S = 3;
+const cycleParam = params.get('cycle');
+const cycleArg = parseFloat(cycleParam);
+const cycleInterval = Number.isFinite(cycleArg) && cycleArg > 0 ? cycleArg : CYCLE_DEFAULT_S;
+let cycleName = null, cycleIndex = 0, cycleGhost = false, cycleAuto = false, cycleTimer = 0;
+if (cycleParam !== null) { mode = 'cycle'; cycleAuto = true; }
+
+function ring() {
+  if (!manifest || !manifest.composite) return [];        // no composite yet: empty ring
+  return [...(manifest.composite.members ?? []), 'composite'];
+}
+
+function syncCycle() {                                   // keep the name, else clamped old index
+  const r = ring();
+  if (!r.length) { cycleName = null; cycleIndex = 0; return; }
+  const i = cycleName === null ? -1 : r.indexOf(cycleName);
+  if (i >= 0) { cycleIndex = i; return; }
+  cycleIndex = Math.min(Math.max(cycleIndex, 0), r.length - 1);
+  cycleName = r[cycleIndex];
+}
+
+function resetCycleTimer() {
+  clearTimeout(cycleTimer); cycleTimer = 0;
+  if (mode !== 'cycle' || !cycleAuto || !ring().length) return;
+  cycleTimer = setTimeout(() => step(1), cycleInterval * 1000);
+}
+
+function ensureCycleTimer() {
+  if (mode === 'cycle' && cycleAuto && ring().length && !cycleTimer) resetCycleTimer();
+}
+
+function step(delta) {
+  const r = ring();
+  if (!r.length) { syncCycle(); layout(); hud(); return null; }
+  syncCycle();
+  const from = r.indexOf(cycleName);
+  cycleIndex = ((from + delta) % r.length + r.length) % r.length;
+  cycleName = r[cycleIndex];
+  resetCycleTimer();                                     // a manual step restarts the countdown
+  layout(); hud();
+  return cycleName;
+}
+
+function applyMode(m) {
+  if (m !== undefined) mode = m;
+  if (mode === 'cycle') {
+    syncCycle();
+    if (cycleAuto) ensureCycleTimer();
+    else { clearTimeout(cycleTimer); cycleTimer = 0; }
+  } else { clearTimeout(cycleTimer); cycleTimer = 0; }
+  layout(); hud();
+}
 
 function makeMaterial(tex, isComposite) {
   const m = plaster
@@ -116,7 +175,7 @@ function layout() {
   const comp = [...items.values()].find(i => i.isComposite);
   const cols = Math.ceil(Math.sqrt(people.length + (comp ? 1 : 0)));
   let k = 0;
-  for (const it of items.values()) {
+  for (const [nm, it] of items) {
     const m = it.mesh, mat = m.material;
     m.position.set(0, 0, 0);
     m.renderOrder = it.isComposite ? 0 : 1;
@@ -124,6 +183,13 @@ function layout() {
       const idx = it.isComposite ? 0 : ++k;
       m.position.set(((idx % cols) - (cols - 1) / 2) * 0.22, 0, (Math.floor(idx / cols) - (cols - 1) / 2) * 0.26);
       m.visible = true; mat.transparent = false; mat.opacity = 1; mat.depthWrite = true;
+    } else if (mode === 'cycle') {
+      const on = nm === cycleName;                       // alone, full opacity
+      const behind = it.isComposite && !on && cycleGhost; // faint composite ghost
+      m.visible = on || behind;
+      mat.transparent = !on;
+      mat.opacity = on ? 1 : (behind ? Math.max(ghostOpacity, 0.05) : 0);
+      mat.depthWrite = on;
     } else if (it.isComposite) {
       m.visible = mode !== 'people';
       mat.transparent = false; mat.opacity = 1; mat.depthWrite = true;
@@ -156,7 +222,8 @@ async function poll() {
     const live = new Set(manifest.people.map(p => p.name).concat(manifest.composite ? ['composite'] : []));
     for (const [name, it] of items) if (!live.has(name)) { scene.remove(it.mesh); items.delete(name); }
     await Promise.allSettled(jobs);
-    if (jobs.length) layout();
+    if (mode === 'cycle') { syncCycle(); ensureCycleTimer(); layout(); }
+    else if (jobs.length) layout();
     hud();
   } catch (e) {
     document.getElementById('hud').innerHTML = `facecast · waiting for <b>${OUT}manifest.json</b> (${e.message}) — is run.py running?`;
@@ -166,6 +233,26 @@ async function poll() {
 
 function hud() {
   if (!manifest) return;
+  if (mode === 'cycle') {
+    const r = ring();
+    if (!r.length) {
+      document.getElementById('hud').innerHTML = 'facecast · cycle · <b>no composite yet</b>';
+      return;
+    }
+    syncCycle();
+    const pos = r.indexOf(cycleName) + 1;
+    let line = `facecast · cycle <b>${cycleName}</b> (<b>${pos}/${r.length}</b>)`;
+    if (!items.get(cycleName)) line += ' · <b>loading…</b>';
+    else if (cycleName !== 'composite') {
+      const p = manifest.people.find(x => x.name === cycleName) || {};
+      const rms = p.landmark_rms_px == null ? '—' : `${p.landmark_rms_px}px`;
+      line += ` · views <b>${p.views ?? 0}</b> · rms <b>${rms}</b>`;
+    }
+    if (cycleAuto) line += ` · auto ${cycleInterval}s`;
+    if (cycleGhost) line += ' · ghost';
+    document.getElementById('hud').innerHTML = line;
+    return;
+  }
   const n = manifest.people.length;
   const age = ((Date.now() / 1000) - manifest.updated).toFixed(0);
   document.getElementById('hud').innerHTML =
@@ -180,6 +267,8 @@ restartBtn.addEventListener('click', async () => {
   try {
     const r = await fetch('/restart', { method: 'POST' });
     if (!r.ok) throw new Error(r.status);
+    clearTimeout(cycleTimer); cycleTimer = 0;            // cycle state: back to a clean ring
+    cycleName = null; cycleIndex = 0;
     for (const [, it] of items) scene.remove(it.mesh);
     items.clear(); manifest = null;
     document.getElementById('hud').textContent = 'facecast · scan restarted · waiting for faces…';
@@ -189,12 +278,37 @@ restartBtn.addEventListener('click', async () => {
   setTimeout(() => { restartBtn.disabled = false; restartBtn.textContent = 'RESTART SCAN'; }, 1500);
 });
 
+const exportBtn = document.getElementById('export');
+exportBtn.addEventListener('click', async () => {
+  const selected = mode === 'cycle' ? (syncCycle(), cycleName) : null;
+  const name = selected || 'composite';               // what you are looking at, else the composite
+  exportBtn.disabled = true; exportBtn.textContent = 'EXPORTING…';
+  try {
+    const r = await fetch(`/export-print?name=${encodeURIComponent(name)}`);
+    if (!r.ok) throw new Error((await r.text()).trim() || String(r.status));
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `${name}_print.stl`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) {
+    alert('Print export failed: ' + e.message);
+  }
+  exportBtn.disabled = false; exportBtn.textContent = 'EXPORT FOR PRINT';
+});
+
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === '1') mode = 'stack';
   else if (k === '2') mode = 'composite';
   else if (k === '3') mode = 'people';
   else if (k === '4') mode = 'grid';
+  else if (k === '5') mode = 'cycle';
+  else if (mode === 'cycle' && (e.key === 'ArrowLeft' || k === '[')) { step(-1); return; }
+  else if (mode === 'cycle' && (e.key === 'ArrowRight' || k === ']')) { step(1); return; }
+  else if (mode === 'cycle' && k === 'a') cycleAuto = !cycleAuto;
+  else if (mode === 'cycle' && k === 'g') cycleGhost = !cycleGhost;
   else if (k === 'r') controls.autoRotate = !controls.autoRotate;
   else if (k === '+' || k === '=') ghostOpacity = Math.min(1, ghostOpacity + 0.05);
   else if (k === '-') ghostOpacity = Math.max(0.02, ghostOpacity - 0.05);
@@ -203,14 +317,16 @@ addEventListener('keydown', e => {
     plaster = !plaster;
     for (const it of items.values()) { it.mesh.material.dispose(); it.mesh.material = makeMaterial(it.tex, it.isComposite); }
   } else return;
-  layout(); hud();
+  applyMode();
 });
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 });
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
-window.__facecast = { items, setMode: m => { mode = m; layout(); hud(); }, ready: () => items.size };
+window.__facecast = { items, setMode: m => applyMode(m), ready: () => items.size,
+                      cycle: { ring: () => ring(), selected: () => (syncCycle(), cycleName),
+                               step: d => step(d) } };
 poll();
 </script>
 </body>
