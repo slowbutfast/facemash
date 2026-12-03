@@ -176,6 +176,26 @@ def _earclip(poly):
     return out
 
 
+def _rim_self_intersects(xy):
+    """First pair of non-adjacent rim edges that properly cross in XY, else None."""
+    P = np.asarray(xy, dtype=np.float64)[:, :2]
+    n = len(P)
+    if n < 4:
+        return None
+    A, B = P, np.roll(P, -1, axis=0)                     # edge k: A[k] -> B[k]
+    i, j = np.triu_indices(n, k=2)                       # skip identical and adjacent pairs
+    keep = ~((i == 0) & (j == n - 1))                    # edge 0 and edge n-1 share a vertex
+    i, j = i[keep], j[keep]
+
+    def orient(p, q, r):
+        return (q[:, 0] - p[:, 0]) * (r[:, 1] - p[:, 1]) - (q[:, 1] - p[:, 1]) * (r[:, 0] - p[:, 0])
+
+    o1 = orient(A[i], B[i], A[j]); o2 = orient(A[i], B[i], B[j])
+    o3 = orient(A[j], B[j], A[i]); o4 = orient(A[j], B[j], B[i])
+    hit = np.flatnonzero((o1 * o2 < 0) & (o3 * o4 < 0))
+    return None if not len(hit) else (int(i[hit[0]]), int(j[hit[0]]))
+
+
 # --------------------------------------------------------------------------- solid
 def solidify(V, F, scale: float = 1.0, base_mm: float = 3.0):
     """Turn an open face shell into a closed, outward-wound solid. Returns (V, F, info)."""
@@ -212,6 +232,9 @@ def solidify(V, F, scale: float = 1.0, base_mm: float = 3.0):
 
     # outer rim: vertical wall down to the base plane, then the base cap
     rim = P[outer]
+    hit = _rim_self_intersects(rim[:, :2])
+    if hit is not None:
+        raise PrintExportError(f"base polygon self-intersects (rim edges {hit[0]} and {hit[1]} cross)")
     z_rim_min = float(rim[:, 2].min())
     z_base = z_rim_min - float(base_mm)
     ring_start = nxt_id

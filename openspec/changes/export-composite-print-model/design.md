@@ -29,7 +29,7 @@ Every exported mesh shares one topology, so the boundary loops (vertex indices +
 1. *Heightfield*: render max-Y per XZ cell, mesh the grid. Watertight by construction and support-free, but it resamples the measured surface (smearing detail at any reasonable cell size) and at 0.25 mm on a 150×180 mm footprint produces ~1M tris / 50 MB.
 2. *Skirt-and-plate*: keep the original triangles, cap the lip loop, drop a vertical wall from each rim vertex to the base plane, triangulate the base polygon.
 
-We take (2). It keeps the measured geometry bit-for-bit, adds only ~2k triangles, and the data above says overhangs are negligible. Its one failure mode — the rim projecting to a self-intersecting polygon — is caught by validation, and because topology is fixed and the BFM mask outline viewed from above is close to convex, it shouldn't trigger in practice. selftest exercises it on real fits.
+We take (2). It keeps the measured geometry bit-for-bit, adds only ~2k triangles, and the data above says overhangs are negligible. Its one failure mode — the rim projecting to a self-intersecting polygon — is rejected by an explicit rim self-intersection check in `solidify()` before any base geometry is triangulated, so it fails loudly with `PrintExportError` instead of writing a crossed base; because topology is fixed and the BFM mask outline viewed from above is close to convex, it shouldn't trigger in practice. selftest exercises it on real fits.
 
 **Loops discovered once from topology.** Boundary edges = edges used by exactly one triangle; chain them into ordered loops; outer loop = the one with the largest projected area onto the base plane. Since topology is shared, this could be cached, but at 76k tris it's a few ms in numpy, so we compute it per call and avoid a cache-invalidation story.
 
@@ -51,7 +51,8 @@ We take (2). It keeps the measured geometry bit-for-bit, adds only ~2k triangles
 
 - [Under-chin / nose-tip overhangs need support] → 0.37% steep area; slicer "supports on build plate only" handles it. Documented in README.
 - [Life-size solid is a lot of plastic (~150×180×100 mm)] → `print_scale` and slicer infill; plate base gives a flat, stable first layer.
-- [Rim projection self-intersects for an extreme fit] → validation fails loudly with 422/non-zero exit; no corrupt file. If it ever shows up, fallback is to push offending rim vertices outward before projecting — deferred until observed.
+- [Rim projection self-intersects for an extreme fit] → the explicit rim self-intersection check in `solidify()` rejects it before triangulation, so the export fails loudly with 422/non-zero exit and no corrupt file. If it ever shows up, fallback is to push offending rim vertices outward before projecting — deferred until observed.
+- [Skirt wall vs face surface] → a face vertex outside the rim's XY footprint, or below `z_base`, would poke through the skirt and was not checked. Out of scope because the BFM rim is the widest outline of the cast, so measured face vertices stay inside the rim footprint and above the plate.
 - [OBJ parse cost in the request path] → ~38k `v` lines, parsed with `np.loadtxt`-style bulk parsing; well under a second.
 - [`serve.py` now imports numpy/facecast] → only runs in the venv already; import lazily inside the handler so the static server still starts if something's off.
 

@@ -165,6 +165,24 @@ def main():
         msg = str(e)
     check("broken mesh raises PrintExportError and writes nothing", broken_ok, msg)
 
+    # validation failure: a self-intersecting rim must be rejected and leave the output untouched
+    rim_xy = np.array([[0, 0], [10, 0], [10, 10], [4, -3], [0, 10]], float)   # edges 0 and 2 cross
+    crossed_V = np.vstack([np.c_[rim_xy, np.zeros(len(rim_xy))], [[4.0, 4.0, 8.0]]])
+    k = len(rim_xy)
+    crossed_F = np.array([[i, (i + 1) % k, k] for i in range(k)])
+    crossed = os.path.join(work, "crossed.obj")
+    write_obj(crossed, crossed_V, crossed_F)
+    crossed_out = os.path.join(work, "crossed.stl")
+    with open(crossed_out, "wb") as f:
+        f.write(b"sentinel")
+    try:
+        export_print(crossed, crossed_out, 1.0, BASE_MM)
+        crossed_ok, msg = False, "no error"
+    except PrintExportError as e:
+        crossed_ok = "self-intersect" in str(e) and open(crossed_out, "rb").read() == b"sentinel"
+        msg = str(e)
+    check("self-intersecting rim raises PrintExportError and writes nothing", crossed_ok, msg)
+
     print(f"[test_printable] {sum(checks)}/{len(checks)} checks passed")
     if all(checks):
         print("[test_printable] ALL PASS")

@@ -260,3 +260,115 @@ Task 5.7's button click/visual is no longer pending: see §5.7 (real Chromium, 1
 curl -s -o /tmp/c.stl -w '%{http_code}\n' 'http://localhost:8123/export-print'                     # 200
 curl -s -o /dev/null -w '%{http_code}\n' 'http://localhost:8123/export-print?name=../state/person_0001'  # 404
 ```
+
+## PATCH-01 — Reject self-intersecting rims before base triangulation
+
+**Status: RESOLVED (pending commit).** Base: `907d978`. Scope: P01.1–P01.5 (P01.6 is the orchestrator's commit).
+
+### Defect
+
+`solidify()` handed the projected outer rim to `_earclip()` without checking whether non-adjacent
+rim edges cross. `_earclip()` only tests whether a candidate ear contains another remaining
+*vertex*, and `validate()` only checks connectivity (edge use counts, directed-edge uniqueness,
+Euler characteristic) plus the sign of the volume. A base cap built on a crossed polygon is still a
+closed, oriented 2-manifold with positive net volume, so a crossed rim produced a "valid" STL whose
+base plate passed through itself — contradicting the *Validation failure* scenario in
+`specs/print-export/spec.md`.
+
+### Reproduction (before the fix)
+
+Regression added to `tools/test_printable.py`: a 5-vertex rim
+`(0,0),(10,0),(10,10),(4,-3),(0,10)` whose edges 0 and 2 cross, exported with a pre-seeded
+sentinel output file.
+
+```
+$ .venv/bin/python tools/test_printable.py          # exit 1
+  [PASS] broken mesh raises PrintExportError and writes nothing non-manifold edge
+  [FAIL] self-intersecting rim raises PrintExportError and writes nothing no error
+[test_printable] 16/17 checks passed
+[test_printable] FAIL
+```
+
+### Fix
+
+- `facecast/printable.py`: new `_rim_self_intersects(xy)` — a vectorized proper-crossing test over
+  all non-adjacent rim edge pairs in XY (`np.triu_indices(n, k=2)`, strict `o1*o2 < 0 & o3*o4 < 0`,
+  wrap-adjacency pair `(0, n-1)` excluded). Called in `solidify()` on `rim[:, :2]` immediately after
+  `rim = P[outer]` and before `z_rim_min` / any base geometry, raising
+  `PrintExportError(f"base polygon self-intersects (rim edges {i} and {j} cross)")`.
+- Nothing else in the geometry path changed: `_earclip()`, its `1e-9` epsilon, `validate()`,
+  `to_print_frame()`, the wall/cap construction and `write_stl_binary()` are byte-for-byte untouched
+  (`git diff` touches only the added helper and the two-line call site).
+
+### Post-fix
+
+```
+$ .venv/bin/python tools/test_printable.py          # exit 0
+  [PASS] self-intersecting rim raises PrintExportError and writes nothing base polygon self-intersects (rim edges 0 and 2 cross)
+[test_printable] 17/17 checks passed
+[test_printable] ALL PASS
+```
+
+The sentinel assertion confirms `export_print()` raised before writing: the pre-seeded output file
+is byte-identical afterwards. Real 579-gon rims do not trip the new check (no proper crossings).
+
+### Geometry is unchanged (byte-identical STL)
+
+Scratch dir: `/home/node/.local/share/opencode/facecast-batch/`
+
+```bash
+.venv/bin/python tools/export_print.py --config selftest_run/cfg.yaml --name composite \
+    -o /home/node/.local/share/opencode/facecast-batch/p01_composite_before.stl   # before the fix
+.venv/bin/python tools/export_print.py --config selftest_run/cfg.yaml --name composite \
+    -o /home/node/.local/share/opencode/facecast-batch/p01_composite_after.stl    # after the fix
+sha256sum …/p01_composite_before.stl …/p01_composite_after.stl
+```
+
+```
+d23285c307823c99133082ec126201fcd2211ee6696a9d0f7f051d2ee6749a04  p01_composite_before.stl
+d23285c307823c99133082ec126201fcd2211ee6696a9d0f7f051d2ee6749a04  p01_composite_after.stl
+```
+
+Both: 77,886 triangles, bbox 154.1 × 180.1 × 122.1 mm, 1806.8 cm³, base on z = 0. The check only
+rejects; it never alters geometry.
+
+### Full regression
+
+```
+$ .venv/bin/python selftest.py                       # exit 0
+  [PASS] all meshes share one topology (overlay/averaging safe) {(38365, 38365, 76073)}
+  [PASS] composite_print.stl: watertight, Euler 2, volume > 0, min z = 0, 100-200 mm wide 77886 tris, bbox 154.1 x 180.1 x 122.1 mm, 1807 cm3
+  [PASS] person_0001_print.stl … person_0005_print.stl  (all PASS)
+[selftest] ALL PASS
+```
+
+Shared topology is still 38,365 vertices / 76,073 faces; all six print exports still validate.
+
+```
+$ openspec validate export-composite-print-model --strict
+Change 'export-composite-print-model' is valid          # exit 0
+```
+
+### Doc / handler hygiene (P01.4)
+
+- `README.md`: the `composite_print.stl` row now says it is written by `tools/export_print.py` and
+  that the viewer's **EXPORT FOR PRINT** downloads it without touching `out/`.
+- `viewer/index.html`: the export handler reads the module state directly —
+  `const selected = mode === 'cycle' ? (syncCycle(), cycleName) : null;` — instead of calling the
+  `window.__facecast.cycle` test hook. The hook itself is unchanged (it remains the scripted test
+  contract), and there are no styling or layout changes.
+- `design.md`: the skirt-and-plate decision and the rim-projection risk now name the explicit rim
+  self-intersection check in `solidify()` (before triangulation) instead of "validation", and a new
+  Risks bullet records that skirt-wall vs face-surface intersection is not checked (out of scope:
+  the BFM rim is the widest outline).
+
+### Residual risk
+
+- Only **proper** crossings are rejected (strict `< 0`). Exactly touching or collinear-overlapping
+  rim edges remain with `_earclip()`'s existing degenerate / "not simple" errors; widening to `<= 0`
+  would false-positive on collinear but disjoint edges.
+- The O(n²) check is ~167k pair tests for the 579-gon (a few ms in numpy); it runs once per export.
+- Skirt-wall vs face-surface intersection is unchecked by design (documented in `design.md`); the
+  BFM rim is the widest outline, so measured face vertices stay inside the footprint.
+- The absolute `_earclip()` epsilon remains deferred (see `patch.md`); changing it could alter
+  already-verified byte-identical STL output.

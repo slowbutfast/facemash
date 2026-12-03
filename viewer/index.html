@@ -280,8 +280,7 @@ restartBtn.addEventListener('click', async () => {
 
 const exportBtn = document.getElementById('export');
 exportBtn.addEventListener('click', async () => {
-  const cyc = window.__facecast && window.__facecast.cycle;
-  const selected = mode === 'cycle' && cyc ? cyc.selected() : null;
+  const selected = mode === 'cycle' ? (syncCycle(), cycleName) : null;
   const name = selected || 'composite';               // what you are looking at, else the composite
   exportBtn.disabled = true; exportBtn.textContent = 'EXPORTING…';
   try {

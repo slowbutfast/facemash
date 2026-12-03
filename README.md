@@ -43,7 +43,7 @@ Double-click **start_mac.command** (or `bash start_mac.command` in the facecast 
 | `person_0001_hifi/` | photogrammetry / Gaussian-splat dataset (see PLAN.md §8) |
 | `shared_faces.obj` | every person superimposed in one file |
 | `composite.obj/.png` | the average of everyone |
-| `composite_print.stl` | watertight print solid of the composite (only after an export; see **Print**) |
+| `composite_print.stl` | watertight print solid of the composite (written by tools/export_print.py; the viewer's EXPORT FOR PRINT downloads it without touching out/; see **Print**) |
 | `manifest.json` | list of people, versions, angles captured, fit error; `composite.members` names the people averaged into this `composite.obj` (ordered by person ID, and `composite.people` is its length) |
 
 Meshes are in metres, face pointing +Y, back resting on y = 0, and all share one topology.

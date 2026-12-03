@@ -38,3 +38,11 @@
 - [x] 5.7 Viewer: click the button, confirm download; request `/export-print?name=../state/x` and confirm 404
   - Orchestrator browser pass: button sits 9.6 px left of RESTART with matching style; composite download and cycle-selected `person_0002_print.stl` are byte-identical to the CLI STLs; busy (`EXPORTING…`, disabled, 0.5) and error-alert states confirmed. Curl: `200` for composite + person with STL attachment headers, `404` for `../state/person_0001` and unknown names, `422` on a broken mesh. See `verification.md` §5.7.
 - [x] 5.8 README: document the button, CLI, `print_scale` / `print_base_mm`, and the "supports on build plate only" tip
+
+## Patch 01: Reject self-intersecting rims before base triangulation
+
+- [x] P01.1 Add the crossed-rim regression case to `tools/test_printable.py` and confirm it FAILS against current code
+- [x] P01.2 Add `_rim_self_intersects()` to `facecast/printable.py` and call it in `solidify()` before any base geometry is built
+- [x] P01.3 Re-run `tools/test_printable.py` (all checks PASS) and the full regression suite (`selftest.py` ALL PASS, `openspec validate --strict`)
+- [x] P01.4 Minor fixes: README `composite_print.stl` row, viewer export handler uses module state, design.md L32/L54 wording
+- [x] P01.5 Update verification.md and mark PATCH-01 resolved in patch.md
