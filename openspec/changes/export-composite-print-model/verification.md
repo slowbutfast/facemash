@@ -263,7 +263,7 @@ curl -s -o /dev/null -w '%{http_code}\n' 'http://localhost:8123/export-print?nam
 
 ## PATCH-01 — Reject self-intersecting rims before base triangulation
 
-**Status: RESOLVED (pending commit).** Base: `907d978`. Scope: P01.1–P01.5 (P01.6 is the orchestrator's commit).
+**Status: RESOLVED (24997f3).** Base: `907d978`. Scope: P01.1–P01.5 (P01.6 is the orchestrator's commit).
 
 ### Defect
 
